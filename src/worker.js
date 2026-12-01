@@ -443,7 +443,7 @@ async function feed(env, db, request) {
   const list = v => Array.isArray(v) && v.length <= 200 && v.every(r => Array.isArray(r) && /^[A-Z0-9.\-]{1,10}$/.test(r[0]) && Number.isFinite(r[1]))
   if (!/^\d{4}-\d{2}-\d{2}$/.test(got?.day || '') || !NAMES[got?.model] || !['buy', 'sell', 'hold'].every(k => list(got[k] || []))) return reply({ ok: false }, 400)
   await db.batch([
-    db.prepare('INSERT INTO feed (day, model, body) VALUES (?, ?, ?) ON CONFLICT (day, model) DO UPDATE SET body = excluded.body').bind(got.day, got.model, JSON.stringify({ buy: got.buy || [], sell: got.sell || [], hold: got.hold || [], guard: got.guard === true, turn: ['guard', 'back'].includes(got.turn) ? got.turn : null })),
+    db.prepare('INSERT INTO feed (day, model, body) VALUES (?, ?, ?) ON CONFLICT (day, model) DO UPDATE SET body = excluded.body').bind(got.day, got.model, JSON.stringify({ buy: got.buy || [], sell: got.sell || [], hold: got.hold || [], guard: got.guard === true, turn: ['guard', 'back'].includes(got.turn) ? got.turn : null, close: /^\d{4}-\d{2}-\d{2}$/.test(got.close || '') ? got.close : null })),
     db.prepare('DELETE FROM feed WHERE day < ?').bind(day(Date.now() - 14 * DAY)),
   ])
   return reply({ ok: true })
@@ -513,11 +513,13 @@ export default {
       await grow(db)
       if (request.method === 'GET') {
         if (path === '/api/waitlist') return reply({ ok: true })
-        if (path === '/api/yesterday') {                                          // Ode's sheet before the latest, names only, for anyone; of the latest, only how many orders
-          const rows = (await db.prepare("SELECT day, body FROM feed WHERE model = 'LVX-B01' AND day <= ? ORDER BY day DESC LIMIT 2").bind(shown()).all()).results
-          const read = r => r ? JSON.parse(r.body) : null, names = l => (l || []).map(x => String(x[0]))
-          const a = read(rows[0]), b = read(rows[1])
-          return reply({ ok: true, today: a ? { day: rows[0].day, buy: (a.buy || []).length, sell: (a.sell || []).length } : null, was: b ? { day: rows[1].day, buy: names(b.buy), sell: names(b.sell) } : null })
+        if (path === '/api/yesterday') {                                          // Ode's last sheet whose orders are filled, names only, for anyone; of the latest, only how many orders
+          // A sheet is filled once a later sheet stands on a later close: over a holiday the same orders are sent again
+          // under a new day, and those must not open the ones still waiting for the market.
+          const rows = (await db.prepare("SELECT day, body FROM feed WHERE model = 'LVX-B01' AND day <= ? ORDER BY day DESC LIMIT 10").bind(shown()).all()).results
+          const names = l => (l || []).map(x => String(x[0])), sheets = rows.map(r => ({ day: r.day, ...JSON.parse(r.body) })), a = sheets[0]
+          const b = a && sheets.slice(1).find(x => (x.close || x.day) < (a.close || a.day))
+          return reply({ ok: true, today: a ? { day: a.day, buy: (a.buy || []).length, sell: (a.sell || []).length } : null, was: b ? { day: b.day, buy: names(b.buy), sell: names(b.sell) } : null })
         }
         if (path === '/api/alive') return reply({ ok: true, here: !!await who(db, request) })      // asked often by a signed-in page: is this device still the one signed in
         if (path === '/api/me') { const m = await who(db, request); return reply({ ok: true, me: m ? await card(db, m, env) : null, open: !!env.OCTOMO_KEY || env.OCTOMO_TEST === '1' }) }
