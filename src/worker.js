@@ -410,10 +410,11 @@ async function plan(db, request, got) {
 }
 
 // What a subscriber may open today.
-async function orders(db, request, url, kind) {
+// Before the launch every member reads everything, free: as a subscriber of all models since the day they joined.
+async function orders(db, request, url, kind, env) {
   const m = await who(db, request)
   if (!m) return reply({ ok: false, why: 'login' }, 401)
-  const s = await live(db, m.id)
+  const s = await live(db, m.id) || (before(env) ? { plan: 'all', since: Date.parse(m.joined) } : null)
   if (!s || s.since > Date.now()) return reply({ ok: false, why: 'plan', from: s ? day(s.since) : null }, 402)
   const sworn = !!await db.prepare('SELECT 1 FROM oaths WHERE member = ?').bind(m.id).first()
   const last = await db.prepare('SELECT MAX(day) AS day FROM feed WHERE day <= ?').bind(shown()).first()      // nothing shows before its eight o'clock
@@ -522,10 +523,10 @@ export default {
           return reply({ ok: true, today: a ? { day: a.day, buy: (a.buy || []).length, sell: (a.sell || []).length } : null, was: b ? { day: b.day, buy: names(b.buy), sell: names(b.sell) } : null })
         }
         if (path === '/api/alive') return reply({ ok: true, here: !!await who(db, request) })      // asked often by a signed-in page: is this device still the one signed in
-        if (path === '/api/me') { const m = await who(db, request); return reply({ ok: true, me: m ? await card(db, m, env) : null, open: !!env.OCTOMO_KEY || env.OCTOMO_TEST === '1' }) }
-        if (path === '/api/orders') return await orders(db, request, url, 'list')
-        if (path === '/api/orders.png') return await orders(db, request, url, 'picture')
-        if (path === '/api/sheet') return await orders(db, request, url, 'sheet')
+        if (path === '/api/me') { const m = await who(db, request); return reply({ ok: true, early: before(env), me: m ? await card(db, m, env) : null, open: !!env.OCTOMO_KEY || env.OCTOMO_TEST === '1' }) }
+        if (path === '/api/orders') return await orders(db, request, url, 'list', env)
+        if (path === '/api/orders.png') return await orders(db, request, url, 'picture', env)
+        if (path === '/api/sheet') return await orders(db, request, url, 'sheet', env)
         if (path === '/api/account') return await account(db, request)
         return reply({ ok: false }, 404)
       }
